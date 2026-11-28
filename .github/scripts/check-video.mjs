@@ -47,7 +47,7 @@ if (!video) fail('no H.264 video stream');
 if (!audio) fail('no AAC sound stream');
 if (duration < 2) fail(`video is only ${duration} s long`);
 if (!(meanDb > -60)) fail(`sound is silent (mean volume ${meanDb} dB)`);
-const size = video.match(/(\d+x\d+)/)?.[1];
+const size = video.match(/\b(\d{2,5}x\d{2,5})\b/)?.[1];
 const fps = video.match(/([\d.]+) fps/)?.[1];
 console.log(
   `::notice title=${label}::${duration.toFixed(1)} s, H.264 ${size} at ${fps} fps, AAC sound at ${meanDb} dB mean`
