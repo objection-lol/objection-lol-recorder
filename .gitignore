@@ -96,3 +96,6 @@ dist/
 
 settings.json
 components.d.ts
+
+# chrome-headless-shell downloaded by scripts/record.mjs
+.chrome/

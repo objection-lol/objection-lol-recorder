@@ -1,23 +1,17 @@
-import { setFfmpegPath } from 'fluent-ffmpeg';
-import path from 'path';
+import { app } from 'electron';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
-let ffmpegPath;
+const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
 
-if (process.env.NODE_ENV === 'development') {
-  // In development, use ffmpeg-static but handle the asar unpacking
-  ffmpegPath = require('ffmpeg-static').replace('app.asar', 'app.asar.unpacked');
-} else {
-  // In production, use the bundled ffmpeg binary with platform-specific path
-  const platform = process.platform;
-  const resourcesPath = './resources';
+/**
+ * FFmpeg (ffmpeg-static), shipped in the app's resources folder in packaged builds. Falls back to an
+ * FFmpeg on PATH if the bundled one is missing.
+ */
+const resolveFfmpeg = () => {
+  if (!app.isPackaged) return require('ffmpeg-static');
+  const bundled = path.join(process.resourcesPath, binary);
+  return existsSync(bundled) ? bundled : binary;
+};
 
-  if (platform === 'win32') {
-    ffmpegPath = path.join(resourcesPath, 'ffmpeg.exe');
-  } else {
-    ffmpegPath = path.join(resourcesPath, 'ffmpeg');
-  }
-}
-
-setFfmpegPath(ffmpegPath);
-
-export { ffmpegPath };
+export const ffmpegPath = resolveFfmpeg();

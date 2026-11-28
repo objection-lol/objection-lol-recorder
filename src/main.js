@@ -2,14 +2,12 @@ import { app, BrowserWindow, Menu } from 'electron';
 import started from 'electron-squirrel-startup';
 import path from 'node:path';
 import { setupIpcHandlers } from './ipc-handlers';
+import { setupRecorderLifecycle } from './recorder';
 
 // Handle creating/removing shortcuts on Windows when installing/uninstalling.
 if (started) {
   app.quit();
 }
-
-// disable hardware acceleration to enable screen recording
-app.disableHardwareAcceleration();
 
 const baseHeight = 317;
 const alertHeight = 52; // Height of the v-alert error
@@ -57,6 +55,7 @@ app.whenReady().then(() => {
 
   // Setup all IPC handlers
   setupIpcHandlers(mainWindow, { baseHeight, alertHeight, isDev });
+  setupRecorderLifecycle();
 
   // On OS X it's common to re-create a window in the app when the
   // dock icon is clicked and there are no other windows open.

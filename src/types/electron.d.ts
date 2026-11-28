@@ -1,23 +1,25 @@
 /**
  * Type definitions for Electron API
  */
+type RecordingStatus = {
+  phase: 'downloading' | 'starting' | 'loading' | 'recording' | 'mixing' | 'saving';
+  /** 0–1, while downloading the renderer */
+  progress?: number;
+  /** Video recorded so far, while recording */
+  videoMs?: number;
+};
+
 interface ElectronAPI {
-  showSaveDialog: () => Promise<string>;
-  loadObjectionRecord: (options: {
-    id: number;
-    fps: number;
-    appendSeconds: number;
-    outputPath: string;
-    hasAudio: boolean;
-  }) => void;
+  showSaveDialog: () => Promise<string | null>;
+  loadObjectionRecord: (options: { id: number; fps: number; appendSeconds: number; outputPath: string }) => void;
   stopRecording: () => void;
-  onRecordingStarted: (callback: () => void) => void;
-  onRecordingFinished: (callback: () => void) => void;
+  showInFolder: (filePath: string) => void;
+  onRecordingStatus: (callback: (status: RecordingStatus) => void) => void;
+  onRecordingFinished: (callback: (outputPath: string) => void) => void;
   onRecordingFailed: (callback: (message: string) => void) => void;
-  // Added missing handlers
-  checkAudioDevice: () => Promise<boolean>;
-  showErrorDialog: (options: { title: string; message: string }) => void;
-  adjustWindowHeight: (hasError: boolean) => void;
+  onRecordingCancelled: (callback: () => void) => void;
+  showErrorDialog: (title: string, message: string) => void;
+  adjustWindowHeight: (hasAlert: boolean) => void;
   saveSettings: (settings: any) => void;
   loadSettings: () => Promise<any>;
 }

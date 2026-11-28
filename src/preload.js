@@ -12,14 +12,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadObjectionRecord: (args) => ipcRenderer.send('load-objection-record', args),
   showSaveDialog: () => ipcRenderer.invoke('show-save-dialog'),
   stopRecording: () => ipcRenderer.send('stop-recording'),
-  checkAudioDevice: () => ipcRenderer.invoke('check-audio-device'),
+  showInFolder: (filePath) => ipcRenderer.send('show-in-folder', filePath),
 
   // Event listeners
-  onRecordingStarted: (callback) => ipcRenderer.on('recording-started', () => callback()),
-  onRecordingFinished: (callback) => ipcRenderer.on('recording-finished', () => callback()),
+  onRecordingStatus: (callback) => ipcRenderer.on('recording-status', (_, status) => callback(status)),
+  onRecordingFinished: (callback) => ipcRenderer.on('recording-finished', (_, outputPath) => callback(outputPath)),
   onRecordingFailed: (callback) => ipcRenderer.on('recording-failed', (_, message) => callback(message)),
   onRecordingCancelled: (callback) => ipcRenderer.on('recording-cancelled', () => callback()),
-  onConversionProgress: (callback) => ipcRenderer.on('conversion-progress', (_, progress) => callback(progress)),
 
   // Settings functions
   saveSettings: (settings) => ipcRenderer.send('save-settings', settings),

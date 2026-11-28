@@ -14,8 +14,7 @@
     "publish": "electron-forge publish",
     "lint": "eslint . --ext .js,.vue,.ts --fix",
     "version": "node -e \"console.log(require('./package.json').version)\"",
-    "set-version": "npm version --no-git-tag-version",
-    "postinstall": "patch-package"
+    "set-version": "npm version --no-git-tag-version"
   },
   "build": {
     "appId": "lol.objection_recorder.app",
@@ -24,13 +23,7 @@
       "dist/**/*",
       "node_modules/**/*",
       ".vite/build/**/*",
-      ".vite/renderer/**/*",
-      "src/scripts/waylandrecorder",
-      "src/scripts/xorgrecorder"
-    ],
-    "asarUnpack": [
-      "src/scripts/waylandrecorder",
-      "src/scripts/xorgrecorder"
+      ".vite/renderer/**/*"
     ],
     "directories": {
       "buildResources": "build"
@@ -39,7 +32,13 @@
       "target": [
         "AppImage"
       ]
-    }
+    },
+    "extraResources": [
+      {
+        "from": "node_modules/ffmpeg-static/ffmpeg",
+        "to": "ffmpeg"
+      }
+    ]
   },
   "author": {
     "name": "objection-lol",
@@ -47,10 +46,9 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@jellybrick/dbus-next": "^0.10.3",
+    "@puppeteer/browsers": "2.4.0",
     "electron-squirrel-startup": "^1.0.1",
-    "fluent-ffmpeg": "^2.1.3",
-    "patch-package": "^8.0.0",
+    "puppeteer-core": "23.3.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0",
     "vuetify": "^3.7.18"

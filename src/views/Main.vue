@@ -1,16 +1,16 @@
 <template>
   <v-main class="pa-4">
     <v-alert
-      v-if="errorMessage"
+      v-if="notice"
       class="mb-2"
-      color="error"
+      :color="notice.type"
       variant="tonal"
       density="compact"
-      icon="mdi-alert-circle-outline"
-      @click="showErrorDialog"
+      :icon="notice.type === 'error' ? 'mdi-alert-circle-outline' : 'mdi-check-circle-outline'"
+      @click="handleNoticeClick"
       style="cursor: pointer"
     >
-      <div class="error-text">{{ errorMessage }}</div>
+      <div class="notice-text">{{ notice.text }}</div>
     </v-alert>
 
     <v-text-field
@@ -18,7 +18,7 @@
       label="Objection ID"
       placeholder="E.g. https://objection.lol/objection/1 or 1"
       hide-details
-      :disabled="disabled"
+      :disabled="busy"
     />
 
     <v-number-input
@@ -29,7 +29,7 @@
       :max="60"
       tile
       hide-details
-      :disabled="disabled"
+      :disabled="busy"
     />
 
     <v-number-input
@@ -39,64 +39,94 @@
       :min="0"
       tile
       hide-details
-      :disabled="disabled"
+      :disabled="busy"
     />
 
-    <v-progress-linear
-      v-if="isConverting"
-      height="36"
-      color="primary"
-      class="mt-4"
-      :model-value="progressValue"
-      :max="100"
-    >
-      <template v-slot:default="{ value }">
-        <span v-if="progressValue > 0">Converting: {{ Math.ceil(value) }}%</span>
+    <v-row class="mt-4" no-gutters>
+      <template v-if="status">
+        <v-col cols="8" class="pr-2">
+          <v-progress-linear
+            height="36"
+            color="primary"
+            :indeterminate="statusProgress === null"
+            :model-value="statusProgress ?? 0"
+            :max="100"
+          >
+            <span class="status-text">{{ statusText }}</span>
+          </v-progress-linear>
+        </v-col>
+
+        <v-col cols="4" class="pl-2">
+          <v-btn color="error" :disabled="stopping" @click="handleStopRecording" block> Stop </v-btn>
+        </v-col>
       </template>
-    </v-progress-linear>
 
-    <v-row v-if="!isConverting" class="mt-4" no-gutters>
-      <v-col cols="6" class="pr-2">
-        <v-btn
-          :color="isRecording ? 'error' : 'primary'"
-          @click="isRecording ? handleStopRecording() : handleStartRecording()"
-          :disabled="startedRecording"
-          block
-        >
-          {{ isRecording ? 'Stop Recording' : 'Record' }}
-        </v-btn>
-      </v-col>
+      <template v-else>
+        <v-col cols="6" class="pr-2">
+          <v-btn color="primary" @click="handleStartRecording" :disabled="startedRecording" block> Record </v-btn>
+        </v-col>
 
-      <v-col cols="6" class="pl-2">
-        <v-btn @click="handleGoToSettings" :disabled="startedRecording" block> Settings </v-btn>
-      </v-col>
+        <v-col cols="6" class="pl-2">
+          <v-btn @click="handleGoToSettings" :disabled="startedRecording" block> Settings </v-btn>
+        </v-col>
+      </template>
     </v-row>
   </v-main>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 const url = ref('');
 const fps = ref(30);
 const appendSeconds = ref(0);
-const errorMessage = ref('');
+/** @type {import('vue').Ref<{ type: 'error' | 'success', text: string, path?: string } | null>} */
+const notice = ref(null);
 
+/** True while the save dialog is open, before the recording starts. */
 const startedRecording = ref(false);
-const isRecording = ref(false);
-const progressValue = ref(null);
+/** @type {import('vue').Ref<RecordingStatus | null>} The running recording's progress. */
+const status = ref(null);
+const stopping = ref(false);
 
-const disabled = computed(() => isRecording.value || startedRecording.value || progressValue.value > 0);
-const isConverting = computed(() => progressValue.value !== null);
+const busy = computed(() => startedRecording.value || status.value !== null);
+
+const formatTime = (ms) => {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+};
+
+const statusProgress = computed(() =>
+  status.value?.phase === 'downloading' && !stopping.value ? Math.round((status.value.progress ?? 0) * 100) : null
+);
+
+const statusText = computed(() => {
+  if (stopping.value) return 'Stopping…';
+  switch (status.value?.phase) {
+    case 'downloading':
+      return `Downloading renderer (first time only) ${statusProgress.value}%`;
+    case 'starting':
+      return 'Starting…';
+    case 'loading':
+      return 'Loading scene…';
+    case 'recording':
+      return `Recording… ${formatTime(status.value.videoMs ?? 0)}`;
+    case 'mixing':
+      return 'Mixing sound…';
+    case 'saving':
+      return 'Saving video…';
+    default:
+      return '';
+  }
+});
 
 const { push } = useRouter();
 
-// Watch error message changes to adjust window height
-watch(errorMessage, (newValue) => {
+// Make room for the notice above the form
+watch(notice, (newValue) => {
   if (window.electronAPI) {
-    // Send message to main process to adjust window height
-    window.electronAPI.adjustWindowHeight(newValue ? true : false);
+    window.electronAPI.adjustWindowHeight(!!newValue);
   }
 });
 
@@ -104,17 +134,25 @@ watch(errorMessage, (newValue) => {
 watch(
   [fps, appendSeconds],
   () => {
-    if (!startedRecording.value && !isRecording.value) {
+    if (!busy.value) {
       saveSettings();
     }
   },
   { deep: true }
 );
 
-const showErrorDialog = () => {
-  if (errorMessage.value && window.electronAPI) {
-    window.electronAPI.showErrorDialog('Error', errorMessage.value);
+const handleNoticeClick = () => {
+  if (!notice.value || !window.electronAPI) return;
+
+  if (notice.value.type === 'success') {
+    window.electronAPI.showInFolder(notice.value.path);
+  } else {
+    window.electronAPI.showErrorDialog('Error', notice.value.text);
   }
+};
+
+const showError = (text) => {
+  notice.value = { type: 'error', text };
 };
 
 const handleStartRecording = async () => {
@@ -123,97 +161,79 @@ const handleStartRecording = async () => {
   const match = url.value.match(urlRegex);
 
   if (!match || match.length < 1) {
-    errorMessage.value = 'Please provide a valid objection url.';
+    showError('Please provide a valid objection url.');
     return;
   }
 
   if (url.value.includes('/case')) {
-    errorMessage.value = 'Cannot record cases.';
+    showError('Cannot record cases.');
     return;
   }
 
   if (!window.electronAPI) {
-    errorMessage.value = 'ElectronAPI not available.';
+    showError('ElectronAPI not available.');
     return;
   }
 
   startedRecording.value = true;
-  errorMessage.value = '';
-  progressValue.value = null;
+  notice.value = null;
 
   try {
-    // Check for audio device availability before proceeding
-    const { proceed, audioAvailable } = await window.electronAPI.checkAudioDevice();
-
-    if (!proceed) {
-      // User chose to download or cancel
-      startedRecording.value = false;
-      return;
-    }
-
-    // First, show save dialog to get output path
     const outputPath = await window.electronAPI.showSaveDialog();
 
     if (!outputPath) {
       // User canceled the save dialog
-      startedRecording.value = false;
       return;
     }
 
     await saveSettings();
+
+    stopping.value = false;
+    status.value = { phase: 'starting' };
 
     window.electronAPI.loadObjectionRecord({
       id: parseInt(match[0]),
       fps: parseInt(fps.value || 30),
       appendSeconds: parseInt(appendSeconds.value || 0),
       outputPath: outputPath,
-      hasAudio: audioAvailable,
     });
   } catch (error) {
-    errorMessage.value = `Error: ${error.message || 'Failed to start recording'}`;
+    showError(`Error: ${error.message || 'Failed to start recording'}`);
+  } finally {
     startedRecording.value = false;
   }
 };
 
 const handleStopRecording = () => {
   if (window.electronAPI) {
+    stopping.value = true;
     window.electronAPI.stopRecording();
   }
 };
 
-const handleRecordingStarted = () => {
-  isRecording.value = true;
-  startedRecording.value = false;
+const handleRecordingStatus = (newStatus) => {
+  if (status.value) status.value = newStatus;
 };
 
-const handleRecordingFinished = () => {
-  isRecording.value = false;
-  progressValue.value = null;
+const handleRecordingFinished = (outputPath) => {
+  status.value = null;
+  stopping.value = false;
+  const name = String(outputPath).split(/[\\/]/).pop();
+  notice.value = { type: 'success', text: `Saved ${name}. Click to show it in its folder.`, path: outputPath };
 };
 
 /**
  * @param {string} message - Error message from the recording process
  */
 const handleRecordingFailed = (message) => {
-  isRecording.value = false;
-  progressValue.value = null;
-  errorMessage.value = `Recording failed: ${message}`;
+  status.value = null;
+  stopping.value = false;
+  showError(`Recording failed: ${message}`);
 };
 
 const handleRecordingCancelled = () => {
-  isRecording.value = false;
-  progressValue.value = null;
-};
-
-const handleConversionProgress = (progress) => {
-  progressValue.value = progress;
-
-  // Once conversion is done
-  if (progress >= 100) {
-    setTimeout(() => {
-      progressValue.value = null;
-    }, 500); // Small delay to show 100% before hiding the progress
-  }
+  status.value = null;
+  stopping.value = false;
 };
 
 const handleGoToSettings = () => {
@@ -250,25 +270,27 @@ const loadSettings = async () => {
 
 onMounted(() => {
   if (window.electronAPI) {
-    window.electronAPI.onRecordingStarted(handleRecordingStarted);
+    window.electronAPI.onRecordingStatus(handleRecordingStatus);
     window.electronAPI.onRecordingFinished(handleRecordingFinished);
     window.electronAPI.onRecordingFailed(handleRecordingFailed);
     window.electronAPI.onRecordingCancelled(handleRecordingCancelled);
-    window.electronAPI.onConversionProgress(handleConversionProgress);
 
     loadSettings();
   }
 });
-
-onUnmounted(() => {});
 </script>
 
 <style scoped>
-.error-text {
+.notice-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
   display: block;
+}
+
+.status-text {
+  font-size: 0.875rem;
+  font-weight: 500;
 }
 </style>

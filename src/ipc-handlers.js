@@ -1,8 +1,7 @@
 import { dialog, ipcMain } from 'electron';
 import path from 'node:path';
 import os from 'os';
-import { checkAndPromptForAudio } from './audio';
-import { createObjectionView, stopCurrentRecording } from './record-window';
+import { showInFolder, startRecording, stopRecording } from './recorder';
 import { loadSettings, saveSettings } from './settings-store';
 
 let lastSaveDirectory = null;
@@ -78,30 +77,18 @@ export function setupIpcHandlers(mainWindow, { baseHeight, alertHeight, isDev })
     return filePath;
   });
 
-  // Set up IPC for checking audio device
-  ipcMain.handle('check-audio-device', async () => {
-    const result = await checkAndPromptForAudio(mainWindow);
-    return result;
+  // Set up IPC for recording a scene
+  ipcMain.on('load-objection-record', (event, { id, fps, appendSeconds, outputPath }) => {
+    startRecording(mainWindow, { id, fps, appendSeconds, outputPath });
   });
 
-  // Set up IPC for loading specific recording
-  ipcMain.on('load-objection-record', async (event, { id, fps, appendSeconds, outputPath, hasAudio }) => {
-    createObjectionView(mainWindow, id, {
-      fps,
-      appendSeconds,
-      outputPath,
-      hasAudio,
-    });
+  // Set up IPC for cancelling the recording (nothing is saved)
+  ipcMain.on('stop-recording', () => {
+    stopRecording();
   });
 
-  // Set up IPC for stopping recording
-  ipcMain.on('stop-recording', async (event) => {
-    try {
-      const outputPath = await stopCurrentRecording();
-      event.reply('recording-finished', outputPath);
-    } catch (error) {
-      event.reply('recording-failed', error.message);
-    }
+  ipcMain.on('show-in-folder', (event, filePath) => {
+    showInFolder(filePath);
   });
 
   // Set up IPC for saving settings
