@@ -1,6 +1,7 @@
 // Records a scene without the app, with the same code the app uses (for testing):
 //   node scripts/record.mjs <objection id> <output.mp4> [fps] [append seconds]
 // Chrome is kept in .chrome/ in the repository; FFmpeg comes from ffmpeg-static.
+import { mkdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { recordScene } from '../src/capture/record.js';
@@ -10,6 +11,8 @@ if (!id || !output) {
   console.error('Usage: node scripts/record.mjs <objection id> <output.mp4> [fps] [append seconds]');
   process.exit(2);
 }
+
+await mkdir(path.dirname(path.resolve(output)), { recursive: true });
 
 const abort = new AbortController();
 process.once('SIGINT', () => abort.abort());
