@@ -47,6 +47,96 @@ export function linuxTextWeight() {
   else document.addEventListener('readystatechange', add, { once: true });
 }
 
+// Lets the recorder cancel a download that holds the page clock. In virtual time the clock doesn't
+// move while a download is in flight, so one that never finishes (a file host that stops answering)
+// would freeze the scene. Chrome has no protocol command to cancel a request, and going offline
+// doesn't fail requests already in flight, but the page can: clearing a media element's or image's
+// source, or aborting the XHR or fetch, ends its request at once. This remembers, by URL, every
+// element and request the page loads something with; window.__cancelLoads(urls) cancels the ones
+// loading those URLs, and the page sees an ordinary load error, as it would from a host that's down.
+export function loadCanceller() {
+  const byUrl = new Map();
+  const track = (url, owner) => {
+    try {
+      const key = new URL(String(url), document.baseURI).href;
+      let owners = byUrl.get(key);
+      if (!owners) byUrl.set(key, (owners = new Set()));
+      // Blips and sound effects set the same URL again on every play.
+      if (owners.size > 50) for (const ref of owners) if (!ref.deref()) owners.delete(ref);
+      owners.add(new WeakRef(owner));
+    } catch {
+      /* not a URL */
+    }
+  };
+  for (const proto of [HTMLImageElement.prototype, HTMLMediaElement.prototype, HTMLSourceElement.prototype]) {
+    const src = Object.getOwnPropertyDescriptor(proto, 'src');
+    if (!src?.set) continue;
+    Object.defineProperty(proto, 'src', {
+      ...src,
+      set(value) {
+        track(value, this);
+        src.set.call(this, value);
+      },
+    });
+  }
+  // new Audio(url) sets its source without the setter.
+  const NativeAudio = window.Audio;
+  const Audio = function (src) {
+    const audio = new NativeAudio();
+    if (src !== undefined) audio.src = src;
+    return audio;
+  };
+  Audio.prototype = NativeAudio.prototype;
+  window.Audio = Audio;
+  const setAttribute = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    if (String(name).toLowerCase() === 'src') track(value, this);
+    return setAttribute.call(this, name, value);
+  };
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (...args) {
+    track(args[1], this);
+    return open.apply(this, args);
+  };
+  const fetch = window.fetch;
+  window.fetch = function (input, init) {
+    const controller = new AbortController();
+    track(input instanceof Request ? input.url : input, controller);
+    const signals = [controller.signal, init?.signal ?? (input instanceof Request ? input.signal : null)].filter(
+      Boolean
+    );
+    return fetch.call(this, input, { ...init, signal: AbortSignal.any(signals) });
+  };
+
+  window.__cancelLoads = (urls) => {
+    let cancelled = 0;
+    const cancel = (owner) => {
+      if (owner instanceof XMLHttpRequest || owner instanceof AbortController) owner.abort();
+      else if (owner instanceof HTMLMediaElement) {
+        owner.removeAttribute('src');
+        owner.load();
+      } else if (owner instanceof HTMLSourceElement) {
+        owner.removeAttribute('src');
+        owner.parentElement?.load?.();
+      } else if (owner instanceof HTMLImageElement) owner.removeAttribute('src');
+      else return;
+      cancelled++;
+    };
+    for (const url of urls) {
+      for (const ref of byUrl.get(url) ?? []) {
+        const owner = ref.deref();
+        if (owner && (owner.currentSrc === url || owner.src === url || !('src' in owner))) cancel(owner);
+      }
+      byUrl.delete(url);
+      // Elements from the page's own HTML, set by the parser rather than by script.
+      for (const el of document.querySelectorAll('img, audio, video')) {
+        if (el.currentSrc === url || el.src === url) cancel(el);
+      }
+    }
+    return cancelled;
+  };
+}
+
 // Records what Howler is asked to play, on the page's virtual clock, so the soundtrack can be
 // mixed offline (audio-mix.js). Howler's real output can't be recorded: Web Audio and <audio> run
 // on the real clock while the page runs on the virtual one.

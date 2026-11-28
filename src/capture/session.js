@@ -9,7 +9,7 @@
 // Kept in step with the server recorder (objection-lol-exporter, src/capture/session.ts).
 import { once } from 'node:events';
 import puppeteer from 'puppeteer-core';
-import { commitKeepalive, installAudioHook, linuxTextWeight } from './page-scripts.js';
+import { commitKeepalive, installAudioHook, linuxTextWeight, loadCanceller } from './page-scripts.js';
 import { ManagedProcess, withTimeout } from './process.js';
 
 /**
@@ -18,7 +18,9 @@ import { ManagedProcess, withTimeout } from './process.js';
  *   screenshot: { format: 'jpeg', quality: number } | { format: 'png', optimizeForSpeed: boolean },
  *   warmupFrames: number,      real-time frames before playback; refill the compositor's timing history
  *   frameTimeoutMs: number,    a beginFrame that doesn't return within this never will (deadlock)
- *   advanceTimeoutMs: number,  advancing JS time by one frame stalls while a network fetch is pending
+ *   networkStallMs: number,    JS time waits while a download is in flight; after this long (real
+ *                              time) the downloads in flight are cancelled (see advanceFrame())
+ *   advanceTimeoutMs: number,  advancing JS time by one frame never takes longer once they are
  *   endHoldMs: number,         video kept after the player logs DONE
  *   loadSize: { width: number, height: number },  page size while loading, before it fits the scene
  * }} CaptureSettings
@@ -31,6 +33,7 @@ export const captureSettings = (fps, endHoldMs) => ({
   screenshot: { format: 'jpeg', quality: 95 },
   warmupFrames: 70,
   frameTimeoutMs: 10_000,
+  networkStallMs: 15_000,
   advanceTimeoutMs: 45_000,
   endHoldMs,
   loadSize: { width: 1920, height: 1080 },
@@ -162,6 +165,7 @@ export class CaptureSession {
       await page.evaluateOnNewDocument(commitKeepalive);
       if (isLinux) await page.evaluateOnNewDocument(linuxTextWeight);
       await page.evaluateOnNewDocument(installAudioHook);
+      await page.evaluateOnNewDocument(loadCanceller);
       return new CaptureSession(browser, page, cdp, settings, ffmpegPath);
     } catch (error) {
       await withTimeout(browser.close(), 5_000, 'Closing Chrome').catch(() => browser.process()?.kill('SIGKILL'));
@@ -183,6 +187,12 @@ export class CaptureSession {
     this.virtualMs = 0;
     this.opensWithBubble = undefined;
     this.ticks = nowTicksMs();
+    // Requests in flight (redirects count as finished; the next hop is a new request).
+    /** @type {Set<import('puppeteer-core').HTTPRequest>} */
+    this.inFlight = new Set();
+    page.on('request', (request) => this.inFlight.add(request));
+    page.on('requestfinished', (request) => this.inFlight.delete(request));
+    page.on('requestfailed', (request) => this.inFlight.delete(request));
     page.on('console', (message) => {
       const text = message.text();
       if (text === 'LOADED') this.loaded = true;
@@ -317,6 +327,8 @@ export class CaptureSession {
     let trimmedFrames = 0;
     let last = null;
     let lastReport = 0;
+    let networkStalls = 0;
+    const stalledUrls = new Set();
     for (let i = 0; ; i++) {
       throwIfAborted(signal);
       this.virtualMs = i * frameMs;
@@ -324,9 +336,11 @@ export class CaptureSession {
 
       if (i > 0) {
         const t = performance.now();
-        const expired = nextEvent(cdp, 'Emulation.virtualTimeBudgetExpired');
-        await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: frameMs });
-        await withTimeout(expired, settings.advanceTimeoutMs, `Advancing page time (frame ${i})`);
+        const stalled = await this.advanceFrame(i);
+        if (stalled) {
+          networkStalls++;
+          for (const url of stalled) if (stalledUrls.size < 10) stalledUrls.add(url.slice(0, 300));
+        }
         stats.advanceMs += performance.now() - t;
       }
 
@@ -371,7 +385,36 @@ export class CaptureSession {
       videoMs: stats.frames * frameMs,
       captureMs: performance.now() - captureStart,
       ...stats,
+      networkStalls,
+      stalledUrls: [...stalledUrls],
     };
+  }
+
+  /**
+   * Advances the page clock by one frame. The clock waits while a download is in flight (that is
+   * what keeps image and sound loading in step with the video); if it hasn't moved after
+   * networkStallMs, the downloads in flight are cancelled in the page (loadCanceller) and the scene
+   * goes on without those files, as a browser would with a host that's down.
+   * @returns {Promise<string[] | null>} their URLs, or null when nothing stalled
+   */
+  async advanceFrame(frame) {
+    const { cdp, page, frameMs, settings } = this;
+    const expired = nextEvent(cdp, 'Emulation.virtualTimeBudgetExpired');
+    const advanced = (ms) =>
+      withTimeout(expired, ms, '').then(
+        () => true,
+        () => false
+      );
+    await cdp.send('Emulation.setVirtualTimePolicy', { policy: 'pauseIfNetworkFetchesPending', budget: frameMs });
+    if (await advanced(settings.networkStallMs)) return null;
+    const stalled = [...this.inFlight].map((request) => request.url());
+    await page.evaluate((urls) => window.__cancelLoads?.(urls), stalled);
+    if (await advanced(settings.networkStallMs)) return stalled;
+    // Not one the page could cancel: stop every load, like pressing Esc. (That doesn't cancel CSS
+    // images or fonts either; the player doesn't load its files that way.)
+    await page.evaluate(() => window.stop());
+    await withTimeout(expired, settings.advanceTimeoutMs, `Advancing page time (frame ${frame})`);
+    return stalled;
   }
 
   /** @returns {Promise<import('./audio-mix.js').AudioLog>} */
