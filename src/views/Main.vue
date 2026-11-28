@@ -78,6 +78,9 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
+// Kept alive by App.vue's <KeepAlive include="MainView">.
+defineOptions({ name: 'MainView' });
+
 const url = ref('');
 const fps = ref(30);
 const appendSeconds = ref(0);
