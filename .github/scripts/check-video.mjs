@@ -16,6 +16,8 @@ const fail = (message) => {
 };
 if (!existsSync(file)) fail(`no video at ${file}`);
 
+console.log('test');
+
 const info = spawnSync(ffmpeg, ['-hide_banner', '-i', file], { encoding: 'utf8' }).stderr;
 const duration = (() => {
   const [, h, m, s] = info.match(/Duration: (\d+):(\d+):([\d.]+)/) ?? [];
